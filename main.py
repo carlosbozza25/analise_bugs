@@ -1,20 +1,20 @@
 # app.py
-# Streamlit ClickUp — Dashboard de Bugs (UI/UX polida)
-# - KPIs com "glass cards" e tema-aware
-# - Cabeçalho sticky com contexto do filtro
-# - Gráficos Altair (rótulos visíveis + folga) e paleta por categoria
-# - Tendências com meses PT-BR em ordem cronológica
-# - Lead time (criação -> produção) com SLA visual
-# - Tabela com chips rápidos, busca textual e reset de filtros
-# - Persistência com st.session_state (não perde aba ativa nem filtros)
-#
-# Requisitos: pip install streamlit requests pandas altair xlsxwriter
+# Streamlit ClickUp — Dashboard de Bugs (UI/UX polida, tema-aware) — versão otimizada
+# - DataFrame único para todo o app (menos loops, mais Pandas)
+# - Normalização cacheada + mapeamento direto de status
+# - Lead time vetorizado e % SLA
+# - Tabelas unificadas + export CSV + totalizador filtrado
+# - Gráficos Altair tema-aware com rótulos visíveis
+# - Tendências com meses PT-BR (ordem cronológica)
+# - Abas: Visão geral, Tendências, Lead time, 🐞 Com impacto, 🐞 Sem impacto, 📋 Tabela (com filtro de etiqueta)
+# - Persistência com st.session_state (aba ativa e filtros)
 
 import os
 import io
 import time
 import unicodedata
 from datetime import datetime, date, time as dtime, timedelta
+from functools import lru_cache
 
 import pandas as pd
 import requests
@@ -27,7 +27,6 @@ BACKLOG_LIST_ID = os.getenv("BACKLOG_LIST_ID", "")
 BASE_URL = "https://api.clickup.com/api/v2"
 
 def resolve_clickup_token() -> str:
-    # prioridade: secrets -> env
     try:
         tok = st.secrets["CLICKUP_TOKEN"]
         if tok:
@@ -36,39 +35,29 @@ def resolve_clickup_token() -> str:
         pass
     return os.getenv("CLICKUP_TOKEN", "")
 
-# ===================== NORMALIZAÇÃO E CATEGORIAS DE STATUS =====================
-def _norm(s: str | None) -> str:
+# ===================== NORMALIZAÇÃO E CATEGORIAS =====================
+@lru_cache(maxsize=4096)
+def _norm_cached(s: str | None) -> str:
     if not s:
         return ""
     s = s.strip().lower()
     s = unicodedata.normalize("NFKD", s)
     return "".join(ch for ch in s if not unicodedata.combining(ch))
 
-OPEN_STATUSES = {_norm(x) for x in [
-    "fila novas demandas", "erros com impacto", "erros sem impacto", "pre sprint", "sprint"
-]}
-IGNORE_STATUSES = {_norm(x) for x in [
-    "backlog", "backlog com requisitos", "design", "backlog com estimativa", "impedimentos"
-]}
-IN_PROGRESS_STATUSES = {_norm(x) for x in [
-    "fazendo", "code review", "homologacao", "homologação", "testado"
-]}
-PROD_STATUSES = {_norm(x) for x in [
-    "prod - em acompanhamento", "closed", "produção", "closed - em produção",
-    "em produção", "closed - production", "production", "prod"
-]}
+STATUS_MAP = {}
+for x in ["fila novas demandas", "erros com impacto", "erros sem impacto", "pre sprint", "sprint"]:
+    STATUS_MAP[_norm_cached(x)] = "aberto"
+for x in ["backlog", "backlog com requisitos", "design", "backlog com estimativa", "impedimentos"]:
+    STATUS_MAP[_norm_cached(x)] = "ignorado"
+for x in ["fazendo", "code review", "homologacao", "homologação", "testado"]:
+    STATUS_MAP[_norm_cached(x)] = "em andamento"
+for x in ["prod - em acompanhamento", "closed", "produção", "closed - em produção",
+          "em produção", "closed - production", "production", "prod"]:
+    STATUS_MAP[_norm_cached(x)] = "produção"
 
 def categorize_status(raw_status: str | None) -> str | None:
-    ns = _norm(raw_status)
-    if ns in IGNORE_STATUSES:
-        return "ignorado"
-    if ns in OPEN_STATUSES:
-        return "aberto"
-    if ns in IN_PROGRESS_STATUSES:
-        return "em andamento"
-    if ns in PROD_STATUSES:
-        return "produção"
-    return None  # fora do escopo das análises principais
+    ns = _norm_cached(raw_status)
+    return STATUS_MAP.get(ns)
 
 # ===================== HELPERS =====================
 def ms_from_date(d: date, end_of_day=False) -> int:
@@ -78,139 +67,97 @@ def ms_from_date(d: date, end_of_day=False) -> int:
         dt = datetime.combine(d, dtime(0, 0, 0, 0))
     return int(dt.timestamp() * 1000)
 
-def safe_get_priority(task):
-    pr = task.get("priority")
-    if isinstance(pr, dict):
-        return (pr.get("priority") or "").lower()
-    return ""
-
-def safe_get_status(task):
-    stt = task.get("status")
-    if isinstance(stt, dict):
-        return (stt.get("status") or "").lower()
-    return ""
-
-def formatar_data(ms_str):
-    if not ms_str:
-        return "Não informada"
-    try:
-        dt = datetime.fromtimestamp(int(ms_str) / 1000)
-        return dt.strftime("%d/%m/%Y %H:%M")
-    except Exception:
-        return "Data inválida"
-
-def count_by_category(tasks):
-    acc = {"aberto": 0, "em andamento": 0, "produção": 0, "ignorado": 0}
-    for t in tasks:
-        cat = categorize_status(safe_get_status(t))
-        acc[cat] = acc.get(cat, 0) + 1
-    return acc
-
-def count_by_status(tasks):
-    acc = {}
-    for t in tasks:
-        s = safe_get_status(t) or "sem status"
-        acc[s] = acc.get(s, 0) + 1
-    return acc
-
-def analyze_priority_distribution(tasks):
-    dist = {"ALTA": 0, "MÉDIA": 0, "BAIXA": 0, "NÃO DEFINIDA": 0}
-    for t in tasks:
-        p = safe_get_priority(t)
-        if p in {"high", "urgent", "alta"}:
-            dist["ALTA"] += 1
-        elif p in {"medium", "normal", "média", "medium-high"}:
-            dist["MÉDIA"] += 1
-        elif p in {"low", "baixa"}:
-            dist["BAIXA"] += 1
-        else:
-            dist["NÃO DEFINIDA"] += 1
-    return dist
-
-def has_bug_tag(task):
-    for tag in task.get("tags", []):
-        if (tag.get("name") or "").lower() == "bug":
-            return True
-    return False
-
-def local_filter_by_ms(tasks, field, start_ms=None, end_ms=None):
-    if start_ms is None and end_ms is None:
-        return tasks
-    key = "date_created" if field == "created" else "date_updated"
-    out = []
-    for t in tasks:
-        raw = t.get(key)
-        try:
-            ts = int(raw) if raw is not None else None
-        except Exception:
-            ts = None
-        if ts is None:
-            continue
-        if start_ms is not None and ts < start_ms:
-            continue
-        if end_ms is not None and ts > end_ms:
-            continue
-        out.append(t)
-    return out
-
-# Séries para tendências (criação)
-def _series_created(tasks):
-    s = pd.Series([t.get("date_created") for t in tasks], dtype="object")
-    s_num = pd.to_numeric(s, errors="coerce")
-    dt = pd.to_datetime(s_num, unit="ms", errors="coerce")
-    return dt
-
-def monthly_creation_counts(tasks):
-    dt = _series_created(tasks).dropna()
-    if dt.empty:
-        return pd.Series(dtype="int64")
-    months = dt.dt.to_period("M").astype(str)
-    return months.value_counts().sort_index()
-
-# ====== Lead time helpers ======
-def _int_or_none(x):
+def _i(x):
     try:
         return int(x) if x is not None else None
     except Exception:
         return None
 
-def infer_production_timestamp(task) -> int | None:
-    """
-    Se a task estiver em PRODUÇÃO:
-      - prioriza date_closed (quando existir)
-      - senão usa date_updated como aproximação da chegada em produção
-    Caso contrário, retorna None.
-    """
-    if categorize_status(safe_get_status(task)) != "produção":
-        return None
-    dc = _int_or_none(task.get("date_closed"))
-    if dc:
-        return dc
-    du = _int_or_none(task.get("date_updated"))
-    return du
+def _fmt(ms):
+    if not ms: return "Não informada"
+    try:
+        return datetime.fromtimestamp(int(ms)/1000).strftime("%d/%m/%Y %H:%M")
+    except Exception:
+        return "Data inválida"
 
-def build_lead_time_df(tasks) -> pd.DataFrame:
+PRIOR_MAP = {
+    "urgent":"ALTA", "high":"ALTA", "alta":"ALTA",
+    "medium":"MÉDIA", "normal":"MÉDIA", "média":"MÉDIA", "medium-high":"MÉDIA",
+    "low":"BAIXA", "baixa":"BAIXA"
+}
+
+def _get_priority_label(task) -> str:
+    pr = task.get("priority")
+    raw = (pr.get("priority") or "").lower() if isinstance(pr, dict) else ""
+    return PRIOR_MAP.get(raw, "NÃO DEFINIDA")
+
+def _get_status_raw(task) -> str:
+    stt = task.get("status")
+    return (stt.get("status") or "").lower() if isinstance(stt, dict) else ""
+
+def _has_tag(task, tag_name: str) -> bool:
+    tn = (tag_name or "").lower()
+    return any((t.get("name") or "").lower() == tn for t in task.get("tags", []))
+
+def _infer_prod_ts(task) -> int | None:
+    if categorize_status(_get_status_raw(task)) != "produção":
+        return None
+    dc = _i(task.get("date_closed"))
+    if dc: return dc
+    return _i(task.get("date_updated"))
+
+def build_tasks_df(tasks: list[dict]) -> pd.DataFrame:
+    if not tasks:
+        return pd.DataFrame(columns=[
+            "id","name","status_raw","categoria","prioridade",
+            "date_created","date_updated","date_closed","prod_ms",
+            "created_dt","updated_dt","closed_dt",
+            "is_bug","is_noimp","url"
+        ])
     rows = []
     for t in tasks:
-        created = _int_or_none(t.get("date_created"))
-        prod_ts = infer_production_timestamp(t)
-        if created and prod_ts and prod_ts >= created:
-            delta_sec = (prod_ts - created) / 1000.0
-            days = delta_sec / 86400.0
-            rows.append({
-                "ID": t.get("id", ""),
-                "Nome": t.get("name", ""),
-                "CriadoEm_ms": created,
-                "ProducaoEm_ms": prod_ts,
-                "Criado em": formatar_data(created),
-                "Produção em": formatar_data(prod_ts),
-                "Lead time (dias)": round(days, 2),
-                "URL": f"https://app.clickup.com/t/{t.get('id','')}",
-            })
+        sraw = _get_status_raw(t)
+        cat  = categorize_status(sraw)
+        created = _i(t.get("date_created"))
+        updated = _i(t.get("date_updated"))
+        closed  = _i(t.get("date_closed"))
+        prod_ms = _infer_prod_ts(t)
+        rows.append({
+            "id": t.get("id",""),
+            "name": t.get("name",""),
+            "status_raw": sraw or "sem status",
+            "categoria": cat,
+            "prioridade": _get_priority_label(t),
+            "date_created": created,
+            "date_updated": updated,
+            "date_closed": closed,
+            "prod_ms": prod_ms,
+            "created_dt": pd.to_datetime(created, unit="ms", errors="coerce"),
+            "updated_dt": pd.to_datetime(updated, unit="ms", errors="coerce"),
+            "closed_dt":  pd.to_datetime(closed,  unit="ms", errors="coerce"),
+            "is_bug": _has_tag(t,"bug"),
+            "is_noimp": _has_tag(t,"bug sem impacto"),
+            "url": f"https://app.clickup.com/t/{t.get('id','')}",
+        })
     df = pd.DataFrame(rows)
-    if not df.empty:
-        df["ProducaoMes"] = pd.to_datetime(df["ProducaoEm_ms"], unit="ms", errors="coerce").dt.to_period("M").astype(str)
     return df
+
+def build_lead_time_df_from_df(base_df: pd.DataFrame) -> pd.DataFrame:
+    df = base_df.copy()
+    df = df[(df["prod_ms"].notna()) & (df["date_created"].notna()) & (df["prod_ms"] >= df["date_created"])]
+    if df.empty:
+        return pd.DataFrame(columns=["ID","Nome","Criado em","Produção em","Lead time (dias)","URL","ProducaoMes"])
+    delta_days = (df["prod_ms"] - df["date_created"]) / (1000*86400)
+    out = pd.DataFrame({
+        "ID": df["id"],
+        "Nome": df["name"],
+        "Criado em": df["date_created"].map(_fmt),
+        "Produção em": df["prod_ms"].map(_fmt),
+        "Lead time (dias)": delta_days.round(2),
+        "URL": df["url"],
+    })
+    out["ProducaoMes"] = pd.to_datetime(df["prod_ms"], unit="ms", errors="coerce").dt.to_period("M").astype(str)
+    return out
 
 # ===================== CLICKUP API =====================
 def _build_date_filter_params(field, start_ms, end_ms):
@@ -253,6 +200,7 @@ def fetch_tasks_with_paging(
                 "subtasks": str(include_subtasks).lower(),
                 "archived": "false",
                 "page": page,
+                "page_size": 100,
             }
             if use_filters and (start_ms is not None or end_ms is not None):
                 params.update(_build_date_filter_params(field, start_ms, end_ms))
@@ -260,7 +208,11 @@ def fetch_tasks_with_paging(
             try:
                 r = requests.get(
                     f"{BASE_URL}/list/{list_id}/task",
-                    headers={"Authorization": token_snapshot},
+                    headers={
+                        "Authorization": token_snapshot,
+                        "Accept-Encoding": "gzip, deflate",
+                        "Connection": "keep-alive",
+                    },
                     params=params,
                     timeout=15,
                 )
@@ -305,31 +257,88 @@ def fetch_tasks_with_paging(
         if isinstance(tasks, dict) and "__error_status__" in tasks:
             raise RuntimeError(f"Erro da API ClickUp {tasks['__error_status__']}: {tasks['__error_text__']}")
 
-    return local_filter_by_ms(tasks, field, start_ms, end_ms)
-
-def get_bug_tasks(all_tasks):
-    return [t for t in all_tasks if has_bug_tag(t)]
+    key = "date_created" if field == "created" else "date_updated"
+    if start_ms is None and end_ms is None:
+        return tasks
+    out = []
+    for t in tasks:
+        raw = t.get(key)
+        try:
+            ts = int(raw) if raw is not None else None
+        except Exception:
+            ts = None
+        if ts is None:
+            continue
+        if start_ms is not None and ts < start_ms:
+            continue
+        if end_ms is not None and ts > end_ms:
+            continue
+        out.append(t)
+    return out
 
 # ===================== UI: ESTILO =====================
 st.set_page_config(page_title="ClickUp Bugs Dashboard", page_icon="🐛", layout="wide")
 
-THEME_BASE = (st.get_option("theme.base") or "light").lower()
-PRIMARY = st.get_option("theme.primaryColor") or "#3B82F6"
+def _hex2rgb(h: str):
+    h = (h or "#ffffff").lstrip("#")
+    if len(h) == 3:
+        h = "".join(c*2 for c in h)
+    return tuple(int(h[i:i+2], 16) for i in (0, 2, 4))
 
-if THEME_BASE == "dark":
-    LABEL_COLOR = "#F9FAFB"   # quase branco
-    LABEL_STROKE = "#000000"  # contorno escuro
-    BG_MIX = "rgba(255,255,255,.08)"
-else:
-    LABEL_COLOR = "#111827"   # cinza bem escuro
-    LABEL_STROKE = "#FFFFFF"  # contorno claro
-    BG_MIX = "rgba(2,6,23,.03)"
+def _rel_luma(hex_color: str) -> float:
+    r, g, b = [c / 255.0 for c in _hex2rgb(hex_color)]
+    def _lin(x): return x/12.92 if x <= 0.04045 else ((x+0.055)/1.055)**2.4
+    R, G, B = _lin(r), _lin(g), _lin(b)
+    return 0.2126*R + 0.7152*G + 0.0722*B
 
-LABEL_STROKE_W = 1.2
-LABEL_SIZE     = 16
-LABEL_WEIGHT   = "normal"
+BG = st.get_option("theme.backgroundColor") or (
+    "#0E1117" if (st.get_option("theme.base") or "").lower() == "dark" else "#FFFFFF"
+)
+IS_DARK = _rel_luma(BG) < 0.5
 
-# CSS principal (cards KPI, seções, altura fixa de tabelas)
+PRIMARY    = st.get_option("theme.primaryColor") or "#3B82F6"
+TEXT_COLOR = st.get_option("theme.textColor") or ("#E5E7EB" if IS_DARK else "#111827")
+
+LABEL_COLOR    = "#FAFAFA"
+LABEL_STROKE   = "rgba(0,0,0,0.95)"
+LABEL_STROKE_W = 1
+LABEL_SIZE     = 25
+LABEL_WEIGHT   = 700
+
+AXIS_COLOR = TEXT_COLOR
+GRID_COLOR = "rgba(148,163,184,0.28)" if IS_DARK else "rgba(17,24,39,0.12)"
+CHART_BG   = "transparent"
+
+def _st_altair_theme():
+    return {
+        "config": {
+            "view": {"stroke": None, "fill": CHART_BG},
+            "axis": {
+                "labelColor": AXIS_COLOR, "titleColor": AXIS_COLOR,
+                "gridColor": GRID_COLOR,  "domainColor": AXIS_COLOR, "tickColor": AXIS_COLOR,
+            },
+            "legend": {"labelColor": AXIS_COLOR, "titleColor": AXIS_COLOR},
+        }
+    }
+alt.themes.register("st_theme", _st_altair_theme)
+alt.themes.enable("st_theme")
+
+kpi_value_color = "#F8FAFC" if IS_DARK else "#0F172A"
+kpi_label_color = "#CBD5E1" if IS_DARK else "#475569"
+section_border  = "rgba(71,85,105,.35)" if IS_DARK else "rgba(71,85,105,.25)"
+
+BG_MIX = ("linear-gradient(180deg, rgba(255,255,255,0.06), rgba(255,255,255,0.03))"
+          if IS_DARK else
+          "linear-gradient(180deg, rgba(15,18,32,0.04), rgba(15,18,32,0.02))")
+
+st.markdown(f"""
+<style>
+.kpi-value {{ color: {kpi_value_color}; }}
+.kpi-label {{ color: {kpi_label_color}; }}
+.section {{ border: 1px dashed {section_border}; }}
+</style>
+""", unsafe_allow_html=True)
+
 st.markdown(f"""
 <style>
 .block-container {{ padding-top: 0.8rem; }}
@@ -370,7 +379,6 @@ st.markdown(f"""
 
 /* === Seções e tabelas ==================================== */
 .section {{
-  border:1px dashed rgba(71,85,105,.25);
   border-radius:14px;
   padding:14px;
   margin-bottom: 14px;
@@ -463,28 +471,35 @@ if btn:
             st.error(str(err))
             st.stop()
 
-    bug_candidates = get_bug_tasks(all_tasks)
-    bug_tasks = [t for t in bug_candidates if categorize_status(safe_get_status(t)) != "ignorado"]
+    # DataFrame único + vistas filtradas
+    df_all = build_tasks_df(all_tasks)
+    df_bug   = df_all[(df_all["is_bug"]) & (df_all["categoria"].ne("ignorado"))].copy()
+    df_noimp = df_all[(df_all["is_noimp"]) & (df_all["categoria"].ne("ignorado"))].copy()
 
     # guarda os dados na sessão
-    st.session_state["all_tasks"] = all_tasks
-    st.session_state["bug_tasks"] = bug_tasks
+    st.session_state["df_all"]   = df_all
+    st.session_state["df_bug"]   = df_bug
+    st.session_state["df_noimp"] = df_noimp
     st.session_state["periodo_txt"] = periodo_txt
     st.session_state["base_choice"] = base_choice
+    st.session_state["sla_dias"]    = SLA_DIAS
 
-    # reset dos filtros da Tabela ao fazer nova busca
-    for k in ["table_sel_cat", "table_sel_status", "table_sel_prio", "chip_abertos", "chip_andamento", "chip_prod"]:
-        st.session_state.pop(k, None)
+    # reset de filtros de tabelas
+    for k in list(st.session_state.keys()):
+        if k.endswith(("_cat","_status","_prio","_search","_ab","_and","_prod","_tag")) or k in ("active_tab",):
+            st.session_state.pop(k, None)
 
-    st.toast(f"Consulta concluída: {len(bug_tasks)} bugs encontrados.", icon="✅")
+    st.toast(f"Consulta concluída: {len(df_bug)} com impacto • {len(df_noimp)} sem impacto.", icon="✅")
 
 # usa os dados guardados (se existirem)
-all_tasks = st.session_state.get("all_tasks")
-bug_tasks = st.session_state.get("bug_tasks")
+df_all   = st.session_state.get("df_all")
+df_bug   = st.session_state.get("df_bug")
+df_noimp = st.session_state.get("df_noimp", pd.DataFrame())
 periodo_txt = st.session_state.get("periodo_txt", "—")
 base_choice = st.session_state.get("base_choice", base_choice)
+SLA_DIAS    = st.session_state.get("sla_dias", SLA_DIAS)
 
-if all_tasks is None or bug_tasks is None:
+if df_all is None or df_bug is None:
     st.info("Use os filtros à esquerda e clique em **🔎 Buscar**.")
     st.stop()
 
@@ -497,29 +512,38 @@ with st.container():
       <span style="font-size:13px;opacity:.9;">Período:
         <b>{periodo_txt}</b>
         &nbsp;•&nbsp; Tendências: <b>{base_choice}</b>
-        &nbsp;•&nbsp; Itens consultados: <b>{len(all_tasks)}</b>
+        &nbsp;•&nbsp; Tarefas: <b>{len(df_all)}</b>
+        &nbsp;•&nbsp; Com impacto: <b>{len(df_bug)}</b>
+        &nbsp;•&nbsp; Sem impacto: <b>{len(df_noimp)}</b>
       </span>
     </div>
     """, unsafe_allow_html=True)
 
-# ============== Gráficos com rótulos (Altair) com folga no eixo ==============
+# ============== Gráficos helpers (Altair) ==============
 def bar_chart_with_labels(df: pd.DataFrame, x_col: str, y_col: str, x_title: str, y_title: str, height: int = 320, sort="-y"):
+    if df.empty:
+        return alt.Chart(pd.DataFrame({"v":[]})).mark_text()
     y_max = float(df[y_col].max()) if not df.empty else 0.0
-    y_top = (y_max if y_max > 0 else 1.0) * 1.15  # 15% de folga
+    y_top = (y_max if y_max > 0 else 1.0) * 1.15
     base = alt.Chart(df).encode(
         x=alt.X(f"{x_col}:N", title=x_title, sort=sort),
         y=alt.Y(f"{y_col}:Q", title=y_title, scale=alt.Scale(domain=[0, y_top])),
     )
     bars = base.mark_bar()
     text = base.mark_text(
-        dy=-8, color=LABEL_COLOR, fontSize=LABEL_SIZE, fontWeight=LABEL_WEIGHT,
+        dy=-8, fontSize=LABEL_SIZE, fontWeight=LABEL_WEIGHT,
         stroke=LABEL_STROKE, strokeWidth=LABEL_STROKE_W
-    ).encode(text=alt.Text(f"{y_col}:Q", format=",.0f"))
+    ).encode(
+        text=alt.Text(f"{y_col}:Q", format=",.0f"),
+        color=alt.value(LABEL_COLOR)
+    )
     return (bars + text).properties(height=height, padding={"top": 12})\
         .configure_view(stroke=None)\
         .configure_axis(labelFontSize=12, titleFontSize=12, grid=True)
 
 def hbar_chart_with_labels(df: pd.DataFrame, cat_col: str, val_col: str, cat_title: str, val_title: str, height: int = 360):
+    if df.empty:
+        return alt.Chart(pd.DataFrame({"v":[]})).mark_text()
     x_max = float(df[val_col].max()) if not df.empty else 0.0
     x_top = (x_max if x_max > 0 else 1.0) * 1.15
     base = alt.Chart(df).encode(
@@ -528,15 +552,20 @@ def hbar_chart_with_labels(df: pd.DataFrame, cat_col: str, val_col: str, cat_tit
     )
     bars = base.mark_bar()
     text = base.mark_text(
-        align='left', dx=6, color=LABEL_COLOR, fontSize=LABEL_SIZE, fontWeight=LABEL_WEIGHT,
+        align='left', dx=6, fontSize=LABEL_SIZE, fontWeight=LABEL_WEIGHT,
         stroke=LABEL_STROKE, strokeWidth=LABEL_STROKE_W
-    ).encode(text=alt.Text(f"{val_col}:Q", format=",.0f"))
+    ).encode(
+        text=alt.Text(f"{val_col}:Q", format=",.0f"),
+        color=alt.value(LABEL_COLOR)
+    )
     return (bars + text).properties(height=height, padding={"right": 12})\
         .configure_view(stroke=None)\
         .configure_axis(labelFontSize=12, titleFontSize=12, grid=True)
 
 def line_chart_months_with_labels_pt(df_month_ts: pd.DataFrame, x_cat: str, order_col: str, y_col: str,
                                      x_title: str, y_title: str, height: int = 340):
+    if df_month_ts.empty:
+        return alt.Chart(pd.DataFrame({"v":[]})).mark_text()
     y_max = float(df_month_ts[y_col].max()) if not df_month_ts.empty else 0.0
     y_top = (y_max if y_max > 0 else 1.0) * 1.15
     base = alt.Chart(df_month_ts).encode(
@@ -545,16 +574,19 @@ def line_chart_months_with_labels_pt(df_month_ts: pd.DataFrame, x_cat: str, orde
     )
     line = base.mark_line(point=True)
     text = base.mark_text(
-        dy=-10, color=LABEL_COLOR, fontSize=12, fontWeight=LABEL_WEIGHT,
+        dy=-10, fontSize=25, fontWeight=LABEL_WEIGHT,
         stroke=LABEL_STROKE, strokeWidth=LABEL_STROKE_W
-    ).encode(text=alt.Text(f"{y_col}:Q", format=",.0f"))
+    ).encode(
+        text=alt.Text(f"{y_col}:Q", format=",.0f"),
+        color=alt.value(LABEL_COLOR)
+    )
     return (line + text).properties(height=height, padding={"top": 16})\
         .configure_view(stroke=None)\
         .configure_axis(labelFontSize=12, titleFontSize=12, grid=True)
 
-# ===== Histograma com rótulos (para lead time) =====
 def lead_histogram_chart(df: pd.DataFrame, value_col: str = "Lead time (dias)", maxbins: int = 20, height: int = 320):
-    # pico de frequência para dar folga no eixo Y
+    if df.empty:
+        return alt.Chart(pd.DataFrame({"v":[]})).mark_text()
     s = pd.to_numeric(df[value_col], errors="coerce").dropna()
     counts = pd.cut(s, bins=maxbins).value_counts()
     ymax = int(counts.max()) if not counts.empty else 1
@@ -572,9 +604,14 @@ def lead_histogram_chart(df: pd.DataFrame, value_col: str = "Lead time (dias)", 
         y=alt.Y("count:Q", title="Quantidade", scale=alt.Scale(domain=[0, y_top])),
     )
     text = base.mark_text(
-        dy=-8, color=LABEL_COLOR, fontSize=LABEL_SIZE, fontWeight=LABEL_WEIGHT,
+        dy=-8, fontSize=LABEL_SIZE, fontWeight=LABEL_WEIGHT,
         stroke=LABEL_STROKE, strokeWidth=LABEL_STROKE_W
-    ).encode(x="mid:Q", y="count:Q", text="count:Q")
+    ).encode(
+        x=alt.X("mid:Q"),
+        y=alt.Y("count:Q"),
+        text=alt.Text("count:Q"),
+        color=alt.value(LABEL_COLOR)
+    )
     return (bars + text).properties(height=height, padding={"top": 12})\
         .configure_view(stroke=None)\
         .configure_axis(labelFontSize=12, titleFontSize=12, grid=True)
@@ -583,70 +620,181 @@ def lead_histogram_with_sla(df, value_col="Lead time (dias)", sla=7, maxbins=20,
     base = lead_histogram_chart(df, value_col, maxbins, height)
     rule = alt.Chart(pd.DataFrame({"x": [sla]})).mark_rule(strokeDash=[4,4]).encode(x="x:Q")
     label = alt.Chart(pd.DataFrame({"x": [sla], "t": [f"SLA {sla}d"]}))\
-             .mark_text(align="left", dx=6, dy=-6, color=LABEL_COLOR, stroke=LABEL_STROKE, strokeWidth=LABEL_STROKE_W)\
-             .encode(x="x:Q", y=alt.value(10), text="t:N")
+             .mark_text(align="left", dx=6, dy=-6,
+                        stroke=LABEL_STROKE, strokeWidth=LABEL_STROKE_W)\
+             .encode(
+                 x="x:Q", y=alt.value(10), text="t:N",
+                 color=alt.value(LABEL_COLOR)
+             )
     return base + rule + label
 
-# ===== Paleta por categoria & gráfico de proporção =====
-ACCENTS = {
-    "aberto": "#f59e0b",        # amber
-    "em andamento": "#0ea5e9",  # sky
-    "produção": "#22c55e",      # green
+# ===================== Paleta =====================
+TYPES_ACCENTS = {
+    "Com impacto": "#ef4444",
+    "Sem impacto": "#10b981",
 }
-def bar_chart_palette(df, x_col, y_col, title_x, title_y, height=320, sort="-y"):
+
+def grouped_bar_chart_with_labels(
+    df: pd.DataFrame,
+    x_col: str,
+    y_col: str,
+    group_col: str,
+    x_title: str,
+    y_title: str,
+    sort="-y",
+    height: int = 320,
+):
     if df.empty:
-        return alt.Chart(pd.DataFrame({"v":[]}))
-    dom = list(ACCENTS.keys())
-    rng = [ACCENTS[k] for k in dom]
-    y_top = (float(df[y_col].max()) if df[y_col].max() > 0 else 1.0) * 1.15
+        return alt.Chart(pd.DataFrame({"v": []})).mark_text()
+    dom = list(TYPES_ACCENTS.keys())
+    rng = [TYPES_ACCENTS[k] for k in dom]
+    y_max = float(df[y_col].max()) if not df.empty else 0.0
+    y_top = (y_max if y_max > 0 else 1.0) * 1.15
     base = alt.Chart(df).encode(
-        x=alt.X(f"{x_col}:N", title=title_x, sort=sort),
-        y=alt.Y(f"{y_col}:Q", title=title_y, scale=alt.Scale(domain=[0, y_top])),
-        color=alt.Color(f"{x_col}:N", scale=alt.Scale(domain=dom, range=rng), legend=None),
+        x=alt.X(f"{x_col}:N", title=x_title, sort=sort),
+        y=alt.Y(f"{y_col}:Q", title=y_title, scale=alt.Scale(domain=[0, y_top])),
+        color=alt.Color(f"{group_col}:N", legend=alt.Legend(title="Tipo"), scale=alt.Scale(domain=dom, range=rng)),
+        xOffset=alt.XOffset(f"{group_col}:N"),
     )
     bars = base.mark_bar()
-    text = base.mark_text(dy=-8, color=LABEL_COLOR, stroke=LABEL_STROKE, strokeWidth=LABEL_STROKE_W)\
-               .encode(text=alt.Text(f"{y_col}:Q", format=",.0f"))
-    return (bars + text).properties(height=height, padding={"top": 12}).configure_view(stroke=None)
-
-def percent_stack(df, x, y_count, x_title, y_title, height=320):
-    if df.empty:
-        return alt.Chart(pd.DataFrame({"v":[]}))
-    data = df.copy()
-    tot = data[y_count].sum()
-    if tot == 0:
-        data["Percent"] = 0.0
-    else:
-        data["Percent"] = (data[y_count] / tot * 100).round(1)
-    base = alt.Chart(data).encode(
-        x=alt.X(f"{x}:N", title=x_title, sort="-y"),
-        y=alt.Y("Percent:Q", title=y_title, scale=alt.Scale(domain=[0, 100])),
-        color=alt.Color(f"{x}:N", legend=None),
-        tooltip=[x, alt.Tooltip("Percent:Q", format=".1f")],
+    text = base.mark_text(
+        dy=-8,
+        fontSize=LABEL_SIZE,
+        fontWeight=LABEL_WEIGHT,
+        stroke=LABEL_STROKE,
+        strokeWidth=LABEL_STROKE_W,
+    ).encode(
+        text=alt.Text(f"{y_col}:Q", format=",.0f"),
+        color=alt.value(LABEL_COLOR),
     )
-    bars = base.mark_bar()
-    text = base.mark_text(dy=-8, color=LABEL_COLOR, stroke=LABEL_STROKE, strokeWidth=LABEL_STROKE_W)\
-               .encode(text=alt.Text("Percent:Q", format=".0f"))
-    return (bars + text).properties(height=height, padding={"top": 12}).configure_view(stroke=None)
+    return (bars + text).properties(height=height, padding={"top": 12})\
+        .configure_view(stroke=None)\
+        .configure_axis(labelFontSize=12, titleFontSize=12, grid=True)
 
-# ===================== KPIs em cards =====================
-def render_kpi_cards(bug_tasks):
-    kpis = [
-        {"label": "Total de bugs", "value": len(bug_tasks), "icon": "🐛", "cls": "kpi--primary"},
-        {"label": "Abertos", "value": sum(1 for t in bug_tasks if categorize_status(safe_get_status(t)) == "aberto"), "icon": "🟡", "cls": "kpi--warning"},
-        {"label": "Em andamento", "value": sum(1 for t in bug_tasks if categorize_status(safe_get_status(t)) == "em andamento"), "icon": "🔧", "cls": "kpi--info"},
-        {"label": "Produção", "value": sum(1 for t in bug_tasks if categorize_status(safe_get_status(t)) == "produção"), "icon": "🚀", "cls": "kpi--success"},
+# ===================== Cards KPI (Visão geral) =====================
+def render_kpi_cards_df(df: pd.DataFrame, total_label: str = "Total de bugs"):
+    if df is None or df.empty:
+        return
+    cat = df["categoria"].value_counts()
+    cards = [
+        ("🐛", total_label, len(df)),
+        ("🟡", "Abertos",       int(cat.get("aberto", 0))),
+        ("🔧", "Em andamento",  int(cat.get("em andamento", 0))),
+        ("🚀", "Produção",      int(cat.get("produção", 0))),
     ]
     cards_html = '<div class="kpi-grid">' + ''.join(
-        [f'<div class="kpi-card {k["cls"]}"><div class="kpi-icon">{k["icon"]}</div><div class="kpi-value">{k["value"]}</div><div class="kpi-label">{k["label"]}</div></div>'
-         for k in kpis]
+        f'<div class="kpi-card"><div class="kpi-icon">{ic}</div>'
+        f'<div class="kpi-value">{val}</div><div class="kpi-label">{lb}</div></div>'
+        for ic, lb, val in cards
     ) + '</div>'
     st.markdown(cards_html, unsafe_allow_html=True)
 
-# ===================== Conteúdo (nav persistente) =====================
-render_kpi_cards(bug_tasks)
+def render_impact_totals(df_bug: pd.DataFrame, df_noimp: pd.DataFrame):
+    cards = [
+        ("🐞", "Bugs com impacto", len(df_bug)),
+        ("🪲", "Bugs sem impacto", len(df_noimp)),
+    ]
+    html = '<div class="kpi-grid" style="grid-template-columns: repeat(2, minmax(200px, 1fr));">' + ''.join(
+        f'<div class="kpi-card"><div class="kpi-icon">{ic}</div>'
+        f'<div class="kpi-value">{val}</div><div class="kpi-label">{lb}</div></div>'
+        for ic, lb, val in cards
+    ) + '</div>'
+    st.markdown(html, unsafe_allow_html=True)
 
-nav_options = ["📊 Visão geral", "📅 Tendências", "⏱️ Lead time", "📋 Tabela"]
+# ===================== Tabela reutilizável =====================
+def render_task_table(df_base: pd.DataFrame, key_prefix: str, titulo: str):
+    st.markdown(f'<div class="section"><h3>{titulo}</h3>', unsafe_allow_html=True)
+    if df_base.empty:
+        st.info("Sem dados para os filtros atuais.")
+        st.markdown('</div>', unsafe_allow_html=True)
+        return
+
+    df = pd.DataFrame({
+        "ID": df_base["id"],
+        "Nome": df_base["name"],
+        "Status": df_base["status_raw"],
+        "Categoria": df_base["categoria"],
+        "Prioridade": df_base["prioridade"],
+        "Criado em": df_base["date_created"].map(_fmt),
+        "Atualizado em": df_base["date_updated"].map(_fmt),
+        "URL": df_base["url"],
+    })
+
+    cat_opts    = sorted([x for x in df["Categoria"].dropna().unique().tolist() if pd.notna(x)])
+    status_opts = sorted(df["Status"].unique().tolist())
+    prio_opts   = ["ALTA","MÉDIA","BAIXA","NÃO DEFINIDA"]
+
+    st.session_state.setdefault(f"{key_prefix}_cat",   [x for x in ["aberto","em andamento","produção"] if x in cat_opts] or cat_opts)
+    st.session_state.setdefault(f"{key_prefix}_status",status_opts)
+    st.session_state.setdefault(f"{key_prefix}_prio",  prio_opts)
+
+    cc1, cc2 = st.columns([1,3])
+    with cc1:
+        if st.button("↺ Resetar filtros", use_container_width=True, key=f"{key_prefix}_reset"):
+            for k in [f"{key_prefix}_cat", f"{key_prefix}_status", f"{key_prefix}_prio", f"{key_prefix}_search",
+                      f"{key_prefix}_ab", f"{key_prefix}_and", f"{key_prefix}_prod"]:
+                st.session_state.pop(k, None)
+            st.rerun()
+    with cc2:
+        search = st.text_input("🔎 Buscar por título/ID...", key=f"{key_prefix}_search", placeholder="Digite parte do nome ou ID")
+
+    chip_cols = st.columns(3)
+    def _toggle(label, key, default=True):
+        if hasattr(st, "toggle"):
+            return st.toggle(label, value=st.session_state.get(key, default), key=key)
+        return st.checkbox(label, value=st.session_state.get(key, default), key=key)
+    with chip_cols[0]:
+        _toggle("🟡 Abertos", f"{key_prefix}_ab", True)
+    with chip_cols[1]:
+        _toggle("🔧 Em andamento", f"{key_prefix}_and", True)
+    with chip_cols[2]:
+        _toggle("🚀 Produção", f"{key_prefix}_prod", True)
+
+    desired = []
+    if st.session_state.get(f"{key_prefix}_ab", True):   desired.append("aberto")
+    if st.session_state.get(f"{key_prefix}_and", True):  desired.append("em andamento")
+    if st.session_state.get(f"{key_prefix}_prod", True): desired.append("produção")
+    if desired: st.session_state[f"{key_prefix}_cat"] = [x for x in desired if x in cat_opts]
+
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        st.multiselect("Categoria", cat_opts, key=f"{key_prefix}_cat")
+    with c2:
+        st.multiselect("Status (bruto)", status_opts, key=f"{key_prefix}_status")
+    with c3:
+        st.multiselect("Prioridade", prio_opts, key=f"{key_prefix}_prio")
+
+    sel_cat    = st.session_state[f"{key_prefix}_cat"]
+    sel_status = st.session_state[f"{key_prefix}_status"]
+    sel_prio   = st.session_state[f"{key_prefix}_prio"]
+
+    mask = (
+        df["Categoria"].isin(sel_cat) &
+        df["Status"].isin(sel_status) &
+        df["Prioridade"].isin(sel_prio)
+    )
+    fdf = df[mask].copy()
+    if search and search.strip():
+        s = search.strip()
+        fdf = fdf[fdf["Nome"].str.contains(s, case=False, na=False) | fdf["ID"].str.contains(s, case=False, na=False)]
+
+    # Total filtrado + export CSV
+    tcol, dcol = st.columns([1, 2])
+    with tcol:
+        st.metric("Total filtrado", len(fdf))
+    with dcol:
+        csv = fdf.to_csv(index=False).encode("utf-8")
+        st.download_button("⬇️ Exportar CSV filtrado", data=csv, file_name=f"{key_prefix}_bugs.csv",
+                           mime="text/csv", use_container_width=True, key=f"{key_prefix}_download")
+
+    st.dataframe(
+        fdf, use_container_width=True, hide_index=True, height=460,
+        column_config={"URL": st.column_config.LinkColumn("Link para Tarefa")},
+    )
+    st.markdown('</div>', unsafe_allow_html=True)
+
+# ===================== Navegação =====================
+nav_options = ["📊 Visão geral", "📅 Tendências", "⏱️ Lead time", "🐞 Com impacto", "🪲 Sem impacto", "📋 Tabela"]
 _active_default = st.session_state.get("active_tab", nav_options[0])
 active_tab = st.radio(
     "Seção",
@@ -659,56 +807,59 @@ active_tab = st.radio(
 
 # -------- Visão geral --------
 if active_tab == "📊 Visão geral":
-    col1, col2 = st.columns(2)
+    render_impact_totals(df_bug, df_noimp)
+    df_all_bugs = pd.concat([df_bug, df_noimp], ignore_index=True)
+    render_kpi_cards_df(df_all_bugs, total_label="Total de bugs")
 
+    # Categoria
+    df_cat_imp = df_bug["categoria"].value_counts().rename_axis("Categoria").reset_index(name="Quantidade")
+    df_cat_ni  = df_noimp["categoria"].value_counts().rename_axis("Categoria").reset_index(name="Quantidade")
+    df_cat_imp = df_cat_imp[df_cat_imp["Categoria"].isin(["aberto","em andamento","produção"])]
+    df_cat_ni  = df_cat_ni[df_cat_ni["Categoria"].isin(["aberto","em andamento","produção"])]
+    df_cat_imp["Tipo"] = "Com impacto"; df_cat_ni["Tipo"] = "Sem impacto"
+    df_cat_all = pd.concat([df_cat_imp, df_cat_ni], ignore_index=True)
+
+    # Status (bruto)
+    df_st_imp = df_bug["status_raw"].value_counts().rename_axis("Status").reset_index(name="Quantidade"); df_st_imp["Tipo"]="Com impacto"
+    df_st_ni  = df_noimp["status_raw"].value_counts().rename_axis("Status").reset_index(name="Quantidade"); df_st_ni["Tipo"]="Sem impacto"
+    df_st_all = pd.concat([df_st_imp, df_st_ni], ignore_index=True)
+
+    # Prioridade
+    ordem_prio = ["ALTA","MÉDIA","BAIXA","NÃO DEFINIDA"]
+    df_pr_imp = df_bug["prioridade"].value_counts().reindex(ordem_prio, fill_value=0).rename_axis("Prioridade").reset_index(name="Quantidade"); df_pr_imp["Tipo"]="Com impacto"
+    df_pr_ni  = df_noimp["prioridade"].value_counts().reindex(ordem_prio, fill_value=0).rename_axis("Prioridade").reset_index(name="Quantidade"); df_pr_ni["Tipo"]="Sem impacto"
+    df_pr_all = pd.concat([df_pr_imp, df_pr_ni], ignore_index=True)
+
+    col1, col2 = st.columns(2)
     with col1:
-        st.markdown('<div class="section"><h3>Distribuição por Categoria</h3>', unsafe_allow_html=True)
-        cat_counts = count_by_category(bug_tasks)
-        cat_counts.pop("ignorado", None)
-        cat_counts.pop(None, None)
-        df_cat = pd.DataFrame({"Categoria": list(cat_counts.keys()), "Quantidade": list(cat_counts.values())})
-        if not df_cat.empty and df_cat["Quantidade"].sum() > 0:
+        st.markdown('<div class="section"><h3>Categoria — Com x Sem impacto</h3>', unsafe_allow_html=True)
+        if not df_cat_all.empty and df_cat_all["Quantidade"].sum() > 0:
+            ordem_cat = ["aberto", "em andamento", "produção"]
+            df_cat_all["Categoria"] = pd.Categorical(df_cat_all["Categoria"], categories=ordem_cat, ordered=True)
+            df_cat_all = df_cat_all.sort_values(["Categoria", "Tipo"])
             st.altair_chart(
-                bar_chart_palette(df_cat, "Categoria", "Quantidade", "Categoria", "Quantidade"),
+                grouped_bar_chart_with_labels(df_cat_all, "Categoria", "Quantidade", "Tipo", "Categoria", "Quantidade", sort=ordem_cat),
                 use_container_width=True,
             )
         else:
             st.info("Sem dados para o gráfico de categorias.")
         st.markdown("</div>", unsafe_allow_html=True)
 
-        # Proporção (100%)
-        st.markdown('<div class="section"><h3>Proporção por Categoria (100%)</h3>', unsafe_allow_html=True)
-        if not df_cat.empty and df_cat["Quantidade"].sum() > 0:
-            st.altair_chart(
-                percent_stack(df_cat, "Categoria", "Quantidade", "Categoria", "Percentual (%)"),
-                use_container_width=True,
-            )
-        else:
-            st.info("Sem dados para proporção.")
-        st.markdown("</div>", unsafe_allow_html=True)
-
     with col2:
-        st.markdown('<div class="section"><h3>Distribuição por Status</h3>', unsafe_allow_html=True)
-        raw = count_by_status(bug_tasks)
-        df_st = (
-            pd.DataFrame({"Status": list(raw.keys()), "Quantidade": list(raw.values())})
-            .sort_values("Quantidade", ascending=False)
-        )
-        if not df_st.empty:
+        st.markdown('<div class="section"><h3>Status — Com x Sem impacto</h3>', unsafe_allow_html=True)
+        if not df_st_all.empty and df_st_all["Quantidade"].sum() > 0:
             st.altair_chart(
-                bar_chart_with_labels(df_st, "Status", "Quantidade", "Status", "Quantidade"),
+                grouped_bar_chart_with_labels(df_st_all, "Status", "Quantidade", "Tipo", "Status", "Quantidade", sort="-y"),
                 use_container_width=True,
             )
         else:
             st.info("Sem dados para o gráfico de status.")
         st.markdown("</div>", unsafe_allow_html=True)
 
-    st.markdown('<div class="section"><h3>Distribuição por Prioridade</h3>', unsafe_allow_html=True)
-    pr_dist = analyze_priority_distribution(bug_tasks)
-    df_pr = pd.DataFrame({"Prioridade": list(pr_dist.keys()), "Quantidade": list(pr_dist.values())})
-    if not df_pr.empty:
+    st.markdown('<div class="section"><h3>Prioridade — Com x Sem impacto</h3>', unsafe_allow_html=True)
+    if not df_pr_all.empty and df_pr_all["Quantidade"].sum() > 0:
         st.altair_chart(
-            bar_chart_with_labels(df_pr, "Prioridade", "Quantidade", "Prioridade", "Quantidade"),
+            grouped_bar_chart_with_labels(df_pr_all, "Prioridade", "Quantidade", "Tipo", "Prioridade", "Quantidade", sort=ordem_prio),
             use_container_width=True,
         )
     else:
@@ -718,18 +869,15 @@ if active_tab == "📊 Visão geral":
 # -------- Tendências --------
 elif active_tab == "📅 Tendências":
     st.markdown('<div class="section"><h3>Criações por Mês — Linha Temporal</h3>', unsafe_allow_html=True)
-    analysis_tasks = bug_tasks if base_choice.startswith("Bugs") else all_tasks
-    month_counts = monthly_creation_counts(analysis_tasks)
-    if not month_counts.empty:
-        df_month = (
-            month_counts.rename("Quantidade").to_frame().reset_index().rename(columns={"index": "Mes"})
-        )
-        df_month["MesTS"] = pd.to_datetime(df_month["Mes"] + "-01", format="%Y-%m-%d", errors="coerce")
-
-        PT = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
-        df_month["MesPT"] = (
-            df_month["MesTS"].dt.month.apply(lambda m: PT[m - 1]) + "/" + df_month["MesTS"].dt.year.astype(str)
-        )
+    analysis_df = df_bug if base_choice.startswith("Bugs") else df_all
+    df_month = (
+        analysis_df.assign(Mes=analysis_df["created_dt"].dt.to_period("M").astype(str))
+        .groupby("Mes", as_index=False).size().rename(columns={"size":"Quantidade"})
+    )
+    if not df_month.empty:
+        df_month["MesTS"] = pd.to_datetime(df_month["Mes"]+"-01", errors="coerce")
+        PT = ["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"]
+        df_month["MesPT"] = df_month["MesTS"].dt.month.apply(lambda m: PT[m-1]) + "/" + df_month["MesTS"].dt.year.astype(str)
 
         st.altair_chart(
             line_chart_months_with_labels_pt(df_month, "MesPT", "MesTS", "Quantidade", "Mês", "Quantidade"),
@@ -747,206 +895,195 @@ elif active_tab == "📅 Tendências":
 
 # -------- Lead time --------
 elif active_tab == "⏱️ Lead time":
-    st.markdown('<div class="section"><h3>Lead time — da criação até produção</h3>', unsafe_allow_html=True)
-    df_lead = build_lead_time_df(bug_tasks)
-    if df_lead.empty:
-        st.info("Nenhuma tarefa com data de chegada em produção encontrada (verifique se há itens em Produção).")
-    else:
-        lt_days = df_lead["Lead time (dias)"]
-        col1, col2, col3 = st.columns(3)
-        col1.metric("Itens em produção", len(df_lead))
-        col2.metric("Média (dias)", f"{lt_days.mean():.2f}")
-        col3.metric("Máximo (dias)", f"{lt_days.max():.2f}")
+    st.markdown('<div class="section"><h3>Lead time — comparação por impacto</h3>', unsafe_allow_html=True)
+    bins = st.slider("Bins do histograma (lead time)", min_value=8, max_value=60, value=20, step=1, key="lead_bins")
 
-        st.markdown('<div class="section"><h3>Distribuição do lead time</h3>', unsafe_allow_html=True)
-        st.altair_chart(lead_histogram_with_sla(df_lead, "Lead time (dias)", sla=SLA_DIAS, maxbins=20), use_container_width=True)
-        st.caption(
-            "Obs.: se a tarefa estiver em Produção sem `date_closed`, usamos `date_updated` como aproximação da chegada em produção."
-        )
+    def _sla_ok_pct(df, col="Lead time (dias)", sla=SLA_DIAS):
+        s = pd.to_numeric(df[col], errors="coerce").dropna()
+        return 0.0 if s.empty else (s.le(sla).mean()*100)
 
-        st.markdown('<div class="section"><h3>Média por mês de chegada em produção</h3>', unsafe_allow_html=True)
-        by_month = (
-            df_lead.groupby("ProducaoMes", as_index=False)["Lead time (dias)"]
-            .mean()
-            .rename(columns={"Lead time (dias)": "Média (dias)"})
-        )
-        if not by_month.empty:
-            by_month["MesTS"] = pd.to_datetime(by_month["ProducaoMes"] + "-01", errors="coerce")
-            PT = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
-            by_month["MesPT"] = by_month["MesTS"].dt.month.apply(lambda m: PT[m - 1]) + "/" + by_month["MesTS"].dt.year.astype(str)
-            st.altair_chart(
-                bar_chart_with_labels(by_month, "MesPT", "Média (dias)", "Mês (produção)", "Média (dias)"),
-                use_container_width=True,
-            )
+    colL, colR = st.columns(2)
+
+    with colL:
+        st.subheader("Com impacto")
+        df_lead_imp = build_lead_time_df_from_df(df_bug)
+        if df_lead_imp.empty:
+            st.info("Nenhum item (com impacto) com produção encontrada.")
         else:
-            st.info("Sem dados agregados por mês.")
+            lt_days = df_lead_imp["Lead time (dias)"]
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Itens em produção", len(df_lead_imp))
+            c2.metric("Média (dias)", f"{lt_days.mean():.2f}", help=f"{_sla_ok_pct(df_lead_imp, sla=SLA_DIAS):.1f}% ≤ SLA")
+            c3.metric("Máximo (dias)", f"{lt_days.max():.2f}")
+            st.altair_chart(lead_histogram_with_sla(df_lead_imp, "Lead time (dias)", sla=SLA_DIAS, maxbins=bins), use_container_width=True)
 
-        st.markdown('<div class="section"><h3>Itens com maior lead time</h3>', unsafe_allow_html=True)
-        top = df_lead.sort_values("Lead time (dias)", ascending=False).head(30)
-        try:
+            st.markdown("##### Média por mês (produção)")
+            by_month = (
+                df_lead_imp.groupby("ProducaoMes", as_index=False)["Lead time (dias)"]
+                .mean().rename(columns={"Lead time (dias)": "Média (dias)"})
+            )
+            if not by_month.empty:
+                by_month["MesTS"] = pd.to_datetime(by_month["ProducaoMes"] + "-01", errors="coerce")
+                PT = ["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"]
+                by_month["MesPT"] = by_month["MesTS"].dt.month.apply(lambda m: PT[m - 1]) + "/" + by_month["MesTS"].dt.year.astype(str)
+                st.altair_chart(
+                    bar_chart_with_labels(by_month, "MesPT", "Média (dias)", "Mês (produção)", "Média (dias)"),
+                    use_container_width=True,
+                )
+            top_imp = df_lead_imp.sort_values("Lead time (dias)", ascending=False).head(20)
             st.dataframe(
-                top[["ID", "Nome", "Criado em", "Produção em", "Lead time (dias)", "URL"]],
-                use_container_width=True,
-                hide_index=True,
-                height=420,
+                top_imp[["ID", "Nome", "Criado em", "Produção em", "Lead time (dias)", "URL"]],
+                use_container_width=True, hide_index=True, height=360,
                 column_config={"URL": st.column_config.LinkColumn("Link para Tarefa")},
             )
-        except Exception:
+
+    with colR:
+        st.subheader("Sem impacto")
+        df_lead_ni = build_lead_time_df_from_df(df_noimp)
+        if df_lead_ni.empty:
+            st.info("Nenhum item (sem impacto) com produção encontrada.")
+        else:
+            lt_days = df_lead_ni["Lead time (dias)"]
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Itens em produção", len(df_lead_ni))
+            c2.metric("Média (dias)", f"{lt_days.mean():.2f}", help=f"{_sla_ok_pct(df_lead_ni, sla=SLA_DIAS):.1f}% ≤ SLA")
+            c3.metric("Máximo (dias)", f"{lt_days.max():.2f}")
+            st.altair_chart(lead_histogram_with_sla(df_lead_ni, "Lead time (dias)", sla=SLA_DIAS, maxbins=bins), use_container_width=True)
+
+            st.markdown("##### Média por mês (produção)")
+            by_month = (
+                df_lead_ni.groupby("ProducaoMes", as_index=False)["Lead time (dias)"]
+                .mean().rename(columns={"Lead time (dias)": "Média (dias)"})
+            )
+            if not by_month.empty:
+                by_month["MesTS"] = pd.to_datetime(by_month["ProducaoMes"] + "-01", errors="coerce")
+                PT = ["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"]
+                by_month["MesPT"] = (
+                        by_month["MesTS"].dt.month.apply(lambda m: PT[m - 1])
+                        + "/"
+                        + by_month["MesTS"].dt.year.astype(str)
+                )
+                st.altair_chart(
+                    bar_chart_with_labels(by_month, "MesPT", "Média (dias)", "Mês (produção)", "Média (dias)"),
+                    use_container_width=True,
+                )
+            top_ni = df_lead_ni.sort_values("Lead time (dias)", ascending=False).head(20)
             st.dataframe(
-                top[["ID", "Nome", "Criado em", "Produção em", "Lead time (dias)", "URL"]],
-                use_container_width=True,
-                hide_index=True,
-                height=420,
+                top_ni[["ID", "Nome", "Criado em", "Produção em", "Lead time (dias)", "URL"]],
+                use_container_width=True, hide_index=True, height=360,
+                column_config={"URL": st.column_config.LinkColumn("Link para Tarefa")},
             )
 
-        # Export (Excel + fallback CSV)
-        def download_excel(df: pd.DataFrame, filename: str, sheet_name="dados"):
-            buf = io.BytesIO()
-            try:
-                with pd.ExcelWriter(buf, engine="xlsxwriter") as writer:
-                    df.to_excel(writer, index=False, sheet_name=sheet_name)
-                    ws = writer.sheets[sheet_name]
-                    for i, col in enumerate(df.columns, 1):
-                        width = max(12, int(df[col].astype(str).map(len).max()) + 2)
-                        ws.set_column(i-1, i-1, min(width, 40))
-                st.download_button("📥 Exportar Excel (Lead time)", buf.getvalue(),
-                                   file_name=filename, mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                   use_container_width=True)
-            except Exception:
-                st.download_button("📥 Exportar CSV (Lead time)", df.to_csv(index=False),
-                                   file_name=filename.replace(".xlsx",".csv"),
-                                   mime="text/csv", use_container_width=True)
+    st.caption("Obs.: se a tarefa estiver em Produção sem `date_closed`, usamos `date_updated` como aproximação da chegada em produção.")
 
-        download_excel(df_lead, f"leadtime_clickup_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx")
+# -------- 🐞 Com impacto --------
+elif active_tab == "🐞 Com impacto":
+    st.markdown('<div class="section"><h3>KPIs — Bugs com impacto</h3>', unsafe_allow_html=True)
+    kpi_cols = st.columns(4)
+    cat_cnt = df_bug["categoria"].value_counts()
+    kpi_cols[0].metric("Total", len(df_bug))
+    kpi_cols[1].metric("Abertos", int(cat_cnt.get("aberto",0)))
+    kpi_cols[2].metric("Em andamento", int(cat_cnt.get("em andamento",0)))
+    kpi_cols[3].metric("Produção", int(cat_cnt.get("produção",0)))
+    st.markdown('</div>', unsafe_allow_html=True)
 
-# -------- Tabela --------
+    col1, col2 = st.columns(2)
+    with col1:
+        st.markdown('<div class="section"><h3>Distribuição por Categoria</h3>', unsafe_allow_html=True)
+        df_cat = df_bug["categoria"].value_counts().rename_axis("Categoria").reset_index(name="Quantidade")
+        df_cat = df_cat[df_cat["Categoria"].isin(["aberto","em andamento","produção"])]
+        if not df_cat.empty and df_cat["Quantidade"].sum() > 0:
+            st.altair_chart(bar_chart_with_labels(df_cat, "Categoria", "Quantidade", "Categoria", "Quantidade"), use_container_width=True)
+        else:
+            st.info("Sem dados para categorias.")
+        st.markdown('</div>', unsafe_allow_html=True)
+
+    with col2:
+        st.markdown('<div class="section"><h3>Distribuição por Status</h3>', unsafe_allow_html=True)
+        df_st = df_bug["status_raw"].value_counts().rename_axis("Status").reset_index(name="Quantidade").sort_values("Quantidade", ascending=False)
+        if not df_st.empty:
+            st.altair_chart(bar_chart_with_labels(df_st, "Status", "Quantidade", "Status", "Quantidade"), use_container_width=True)
+        else:
+            st.info("Sem dados para status.")
+        st.markdown('</div>', unsafe_allow_html=True)
+
+    st.markdown('<div class="section"><h3>Distribuição por Prioridade</h3>', unsafe_allow_html=True)
+    ordem_prio = ["ALTA","MÉDIA","BAIXA","NÃO DEFINIDA"]
+    df_pr = df_bug["prioridade"].value_counts().reindex(ordem_prio, fill_value=0).rename_axis("Prioridade").reset_index(name="Quantidade")
+    if not df_pr.empty:
+        st.altair_chart(bar_chart_with_labels(df_pr, "Prioridade", "Quantidade", "Prioridade", "Quantidade"), use_container_width=True)
+    else:
+        st.info("Sem dados de prioridade.")
+    st.markdown('</div>', unsafe_allow_html=True)
+
+    render_task_table(df_bug, "imp", "Lista — Bugs com impacto")
+
+# -------- 🐞 Sem impacto --------
+elif active_tab == "🪲 Sem impacto":
+    st.markdown('<div class="section"><h3>KPIs — Bugs sem impacto</h3>', unsafe_allow_html=True)
+    kpi_cols = st.columns(4)
+    cat_cnt = df_noimp["categoria"].value_counts()
+    kpi_cols[0].metric("Total", len(df_noimp))
+    kpi_cols[1].metric("Abertos", int(cat_cnt.get("aberto",0)))
+    kpi_cols[2].metric("Em andamento", int(cat_cnt.get("em andamento",0)))
+    kpi_cols[3].metric("Produção", int(cat_cnt.get("produção",0)))
+    st.markdown('</div>', unsafe_allow_html=True)
+
+    col1, col2 = st.columns(2)
+    with col1:
+        st.markdown('<div class="section"><h3>Distribuição por Categoria</h3>', unsafe_allow_html=True)
+        df_cat = df_noimp["categoria"].value_counts().rename_axis("Categoria").reset_index(name="Quantidade")
+        df_cat = df_cat[df_cat["Categoria"].isin(["aberto","em andamento","produção"])]
+        if not df_cat.empty and df_cat["Quantidade"].sum() > 0:
+            st.altair_chart(bar_chart_with_labels(df_cat, "Categoria", "Quantidade", "Categoria", "Quantidade"), use_container_width=True)
+        else:
+            st.info("Sem dados para categorias.")
+        st.markdown('</div>', unsafe_allow_html=True)
+
+    with col2:
+        st.markdown('<div class="section"><h3>Distribuição por Status</h3>', unsafe_allow_html=True)
+        df_st = df_noimp["status_raw"].value_counts().rename_axis("Status").reset_index(name="Quantidade").sort_values("Quantidade", ascending=False)
+        if not df_st.empty:
+            st.altair_chart(bar_chart_with_labels(df_st, "Status", "Quantidade", "Status", "Quantidade"), use_container_width=True)
+        else:
+            st.info("Sem dados para status.")
+        st.markdown('</div>', unsafe_allow_html=True)
+
+    st.markdown('<div class="section"><h3>Distribuição por Prioridade</h3>', unsafe_allow_html=True)
+    ordem_prio = ["ALTA","MÉDIA","BAIXA","NÃO DEFINIDA"]
+    df_pr = df_noimp["prioridade"].value_counts().reindex(ordem_prio, fill_value=0).rename_axis("Prioridade").reset_index(name="Quantidade")
+    if not df_pr.empty:
+        st.altair_chart(bar_chart_with_labels(df_pr, "Prioridade", "Quantidade", "Prioridade", "Quantidade"), use_container_width=True)
+    else:
+        st.info("Sem dados de prioridade.")
+    st.markdown('</div>', unsafe_allow_html=True)
+
+    render_task_table(df_noimp, "ni", "Lista — Bugs sem impacto")
+
+# -------- 📋 Tabela (com filtro de etiqueta) --------
 elif active_tab == "📋 Tabela":
-    st.markdown('<div class="section"><h3>Lista de Bugs</h3>', unsafe_allow_html=True)
-    if bug_tasks:
-        rows = []
-        for t in bug_tasks:
-            rows.append({
-                "ID": t.get("id", ""),
-                "Nome": t.get("name", ""),
-                "Status": safe_get_status(t) or "sem status",
-                "Categoria": categorize_status(safe_get_status(t)),
-                "Prioridade": safe_get_priority(t) or "não definida",
-                "Criado em": formatar_data(t.get("date_created")),
-                "Atualizado em": formatar_data(t.get("date_updated")),
-                "URL": f"https://app.clickup.com/t/{t.get('id','')}",
-            })
-        df = pd.DataFrame(rows)
-
-        # Opções atuais
-        cat_opts    = sorted(df["Categoria"].dropna().unique().tolist())
-        status_opts = sorted(df["Status"].unique().tolist())
-        prio_opts   = sorted(df["Prioridade"].unique().tolist())
-
-        # Inicializa / saneia session_state
-        if "table_sel_cat" not in st.session_state:
-            st.session_state["table_sel_cat"] = [x for x in ["aberto","em andamento","produção"] if x in cat_opts] or cat_opts
-        else:
-            st.session_state["table_sel_cat"] = [x for x in st.session_state["table_sel_cat"] if x in cat_opts] or cat_opts
-
-        if "table_sel_status" not in st.session_state:
-            st.session_state["table_sel_status"] = status_opts
-        else:
-            st.session_state["table_sel_status"] = [x for x in st.session_state["table_sel_status"] if x in status_opts] or status_opts
-
-        if "table_sel_prio" not in st.session_state:
-            st.session_state["table_sel_prio"] = prio_opts
-        else:
-            st.session_state["table_sel_prio"] = [x for x in st.session_state["table_sel_prio"] if x in prio_opts] or prio_opts
-
-        # Barra de ações: Reset + Busca textual
-        cc1, cc2 = st.columns([1,3])
-        with cc1:
-            if st.button("↺ Resetar filtros", use_container_width=True):
-                for k in ["table_sel_cat","table_sel_status","table_sel_prio"]:
-                    st.session_state.pop(k, None)
-                st.rerun()
-        with cc2:
-            search = st.text_input("🔎 Buscar por título/ID...", placeholder="Digite parte do nome ou ID")
-
-        # Chips rápidos (toggles) de Categoria
-        chip_cols = st.columns(3)
-        def _toggle(label, key, default=True):
-            # fallback para versões antigas do Streamlit sem toggle
-            if hasattr(st, "toggle"):
-                return st.toggle(label, value=st.session_state.get(key, default), key=key)
-            return st.checkbox(label, value=st.session_state.get(key, default), key=key)
-        with chip_cols[0]:
-            _toggle("🟡 Abertos", "chip_abertos", True)
-        with chip_cols[1]:
-            _toggle("🔧 Em andamento", "chip_andamento", True)
-        with chip_cols[2]:
-            _toggle("🚀 Produção", "chip_prod", True)
-
-        desired = []
-        if st.session_state.get("chip_abertos", True):    desired.append("aberto")
-        if st.session_state.get("chip_andamento", True):  desired.append("em andamento")
-        if st.session_state.get("chip_prod", True):       desired.append("produção")
-        if desired:
-            st.session_state["table_sel_cat"] = [x for x in desired if x in cat_opts]
-
-        # Widgets (sem default=; quem manda é o session_state)
-        c1, c2, c3 = st.columns(3)
-        with c1:
-            st.multiselect("Categoria", cat_opts, key="table_sel_cat")
-        with c2:
-            st.multiselect("Status (bruto)", status_opts, key="table_sel_status")
-        with c3:
-            st.multiselect("Prioridade", prio_opts, key="table_sel_prio")
-
-        sel_cat    = st.session_state["table_sel_cat"]
-        sel_status = st.session_state["table_sel_status"]
-        sel_prio   = st.session_state["table_sel_prio"]
-
-        mask = (
-            df["Categoria"].isin(sel_cat) &
-            df["Status"].isin(sel_status) &
-            df["Prioridade"].isin(sel_prio)
-        )
-        fdf = df[mask].copy()
-
-        # Busca textual
-        if search:
-            s = search.strip()
-            if s:
-                fdf = fdf[
-                    fdf["Nome"].str.contains(s, case=False, na=False) |
-                    fdf["ID"].str.contains(s, case=False, na=False)
-                ]
-
-        try:
-            st.dataframe(
-                fdf,
-                use_container_width=True,
-                hide_index=True,
-                height=460,
-                column_config={"URL": st.column_config.LinkColumn("Link para Tarefa")},
-            )
-        except Exception:
-            st.dataframe(fdf, use_container_width=True, hide_index=True, height=460)
-
-        # Export (Excel + fallback CSV)
-        def download_excel(df: pd.DataFrame, filename: str, sheet_name="dados"):
-            buf = io.BytesIO()
-            try:
-                with pd.ExcelWriter(buf, engine="xlsxwriter") as writer:
-                    df.to_excel(writer, index=False, sheet_name=sheet_name)
-                    ws = writer.sheets[sheet_name]
-                    for i, col in enumerate(df.columns, 1):
-                        width = max(12, int(df[col].astype(str).map(len).max()) + 2)
-                        ws.set_column(i-1, i-1, min(width, 40))
-                st.download_button("📥 Exportar Excel", buf.getvalue(),
-                                   file_name=filename, mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                   use_container_width=True)
-            except Exception:
-                st.download_button("📥 Exportar CSV", df.to_csv(index=False),
-                                   file_name=filename.replace(".xlsx",".csv"),
-                                   mime="text/csv", use_container_width=True)
-
-        download_excel(fdf, f"bugs_clickup_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx")
+    # Monta base com ambas etiquetas e coluna "Etiqueta" para filtro
+    df_union = pd.concat(
+        [
+            df_bug.assign(Etiqueta="bug"),
+            df_noimp.assign(Etiqueta="bug sem impacto"),
+        ],
+        ignore_index=True
+    )
+    st.markdown('<div class="section"><h3>Filtro de etiqueta</h3>', unsafe_allow_html=True)
+    tag_opts = ["bug", "bug sem impacto"]
+    st.session_state.setdefault("tbl_tag", tag_opts)
+    selected_tags = st.multiselect("Etiquetas", tag_opts, key="tbl_tag")
+    if not selected_tags:
+        st.info("Selecione ao menos uma etiqueta para exibir a tabela.")
     else:
-        st.info("Nenhum bug encontrado com os filtros atuais.")
+        df_tagged = df_union[df_union["Etiqueta"].isin(selected_tags)].copy()
+        # Exibir um badge de quantidades por etiqueta
+        c1, c2 = st.columns(2)
+        with c1:
+            st.metric("Total (bug)", int((df_tagged["Etiqueta"]=="bug").sum()))
+        with c2:
+            st.metric("Total (bug sem impacto)", int((df_tagged["Etiqueta"]=="bug sem impacto").sum()))
+
+        # Tabela principal reutilizando o renderer
+        render_task_table(df_tagged, "tbl", "Lista de Bugs (filtrada por etiqueta)")
