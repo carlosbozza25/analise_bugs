@@ -1,0 +1,73 @@
+﻿id,ts_ms,from_status,to_status
+868g174zq,1760969614207,erros com impacto,fazendo
+868g00f81,1760969249284,fazendo,code review
+868fwp08m,1760978191984,code review,homologacao
+868g00f81,1760978613032,code review,homologacao
+868fzhjmb,1760978518507,code review,homologacao
+868fythgp,1760978377971,code review,homologacao
+868g174zq,1760982991694,fazendo,code review
+868e162yh,1760984029405,homologacao,testado
+868fytkkk,1760986416995,erros com impacto,fazendo
+868g0hmdm,1760985178227,erros com impacto,fazendo
+868g0nkvt,1760985721154,fazendo,code review
+868g0hmdm,1760993749668,fazendo,code review
+868g00f81,1761010345234,homologacao,testado
+868g17rbv,1761046429961,erros com impacto,fazendo
+868cjve15,1761048587434,prod - em acompanhamento,homologacao
+868g1t7wy,1761050781489,fila novas demandas,fazendo
+868g17rbv,1761055947548,fazendo,erros com impacto
+868fythgp,1761057390971,homologacao,testado
+868fzhjmb,1761065221510,homologacao,testado
+868fwp08m,1761066459031,homologacao,testado
+868d8jupa,1761068319123,homologacao,testado
+868e5j350,1761073099593,homologacao,testado
+868cju4u2,1761075425280,homologacao,testado
+868fupwhd,1761098511705,testado,prod - em acompanhamento
+868eydgzd,1761098482841,testado,prod - em acompanhamento
+868fz93n8,1761098534150,testado,prod - em acompanhamento
+868f0a2rh,1761098573819,testado,prod - em acompanhamento
+868e162yh,1761098562284,testado,prod - em acompanhamento
+868g00f81,1761098633098,testado,prod - em acompanhamento
+868ewy5a3,1761098604668,testado,prod - em acompanhamento
+868dp08q0,1761098644879,testado,prod - em acompanhamento
+868fzhjmb,1761098682062,testado,prod - em acompanhamento
+868fythgp,1761098669546,testado,prod - em acompanhamento
+868fwp08m,1761098716418,testado,prod - em acompanhamento
+868e5j350,1761098771095,testado,prod - em acompanhamento
+868d8jupa,1761098750543,testado,prod - em acompanhamento
+868cju4u2,1761098791850,testado,prod - em acompanhamento
+868g1t9tg,1761129331190,erros com impacto,prod - em acompanhamento
+868de9be9,1761131516619,erros sem impacto,fazendo
+868g2gbgk,1761133061766,fila novas demandas,erros com impacto
+868g20rh4,1761136210309,fazendo,code review
+868g1t9tg,1761137969745,prod - em acompanhamento,homologacao
+868g20rh4,1761137994416,code review,homologacao
+868de9be9,1761138210595,fazendo,code review
+868e4nwg3,1761138639121,code review,homologacao
+868e4nwg3,1761138891508,homologacao,code review
+868db15hz,1761083213897,prod - em acompanhamento,sprint
+868g1t9tg,1761145796070,homologacao,testado
+868g17nve,1761156925324,erros com impacto,fazendo
+868g2gbgk,1761157037469,erros com impacto,code review
+868fypypr,1761159004723,homologacao,testado
+868fytkkk,1761162513122,fazendo,erros com impacto
+868ftgdq5,1761217570800,fazendo,produção
+868aeddgk,1761224583249,impedimentos,closed
+868g20rh4,1761224660523,homologacao,testado
+868f2pya6,1761228568782,sprint,fazendo
+868g31bbt,1761230741375,fila novas demandas,erros com impacto
+868g26964,1761236260721,erros com impacto,fazendo
+868fp72tt,1761237182611,sprint,fila novas demandas
+868fuhtuk,1761239006787,fazendo,closed
+868f2pya6,1761241110190,fazendo,homologacao
+868g26964,1761242798012,fazendo,code review
+868g26964,1761243169737,code review,prod - em acompanhamento
+868awu8y5,1761244740835,fila novas demandas,closed
+868fzfbc0,1761304224552,erros com impacto,fazendo
+868g2gbgk,1761317751370,code review,prod - em acompanhamento
+868g2ht8t,1761323198720,fazendo,homologacao
+868g3m749,1761330753143,fazendo,sprint
+868g2jrxw,1761252438735,erros com impacto,code review
+868g0jvpr,1761251705653,homologacao,testado
+868g3m0x3,1761337869082,fazendo,code review
+868g17rbv,1761338333472,erros com impacto,fazendo

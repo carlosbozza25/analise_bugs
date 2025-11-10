@@ -1,0 +1,154 @@
+2025-10-20 17:05:55,501 INFO clickup_page list=900701188534 field=created page=0 batch=100 elapsed=2.696s
+2025-10-20 17:05:56,508 INFO clickup_page list=900701188534 field=created page=1 batch=25 elapsed=1.002s
+2025-10-20 17:05:56,511 INFO clickup_fetch list=900701188534 field=created tasks=125 in 3.74s
+2025-10-20 17:08:31,327 INFO clickup_page list=900701188534 field=created page=0 batch=100 elapsed=2.281s
+2025-10-20 17:08:33,110 INFO clickup_page list=900701188534 field=created page=1 batch=100 elapsed=1.768s
+2025-10-20 17:08:35,165 INFO clickup_page list=900701188534 field=created page=2 batch=100 elapsed=2.042s
+2025-10-20 17:08:37,462 INFO clickup_page list=900701188534 field=created page=3 batch=100 elapsed=2.233s
+2025-10-20 17:08:39,258 INFO clickup_page list=900701188534 field=created page=4 batch=100 elapsed=1.778s
+2025-10-20 17:08:40,866 INFO clickup_page list=900701188534 field=created page=5 batch=100 elapsed=1.577s
+2025-10-20 17:08:42,588 INFO clickup_page list=900701188534 field=created page=6 batch=100 elapsed=1.706s
+2025-10-20 17:08:44,543 INFO clickup_page list=900701188534 field=created page=7 batch=100 elapsed=1.921s
+2025-10-20 17:08:46,597 INFO clickup_page list=900701188534 field=created page=8 batch=100 elapsed=2.010s
+2025-10-20 17:08:48,413 INFO clickup_page list=900701188534 field=created page=9 batch=100 elapsed=1.808s
+2025-10-20 17:08:50,114 INFO clickup_page list=900701188534 field=created page=10 batch=61 elapsed=1.667s
+2025-10-20 17:08:50,118 INFO clickup_fetch list=900701188534 field=created tasks=961 in 21.10s
+2025-10-20 17:18:04,197 INFO clickup_page list=900701188534 field=created page=0 batch=100 elapsed=2.267s
+2025-10-20 17:18:05,257 INFO clickup_page list=900701188534 field=created page=1 batch=25 elapsed=1.059s
+2025-10-20 17:18:05,272 INFO clickup_fetch list=900701188534 field=created tasks=100 in 3.37s
+2025-10-20 17:18:09,792 INFO clickup_page list=900701188534 field=created page=0 batch=100 elapsed=2.360s
+2025-10-20 17:18:11,835 INFO clickup_page list=900701188534 field=created page=1 batch=100 elapsed=2.025s
+2025-10-20 17:18:13,554 INFO clickup_page list=900701188534 field=created page=2 batch=100 elapsed=1.691s
+2025-10-20 17:18:15,272 INFO clickup_page list=900701188534 field=created page=3 batch=100 elapsed=1.692s
+2025-10-20 17:18:17,066 INFO clickup_page list=900701188534 field=created page=4 batch=100 elapsed=1.771s
+2025-10-20 17:18:19,011 INFO clickup_page list=900701188534 field=created page=5 batch=100 elapsed=1.923s
+2025-10-20 17:18:20,886 INFO clickup_page list=900701188534 field=created page=6 batch=100 elapsed=1.843s
+2025-10-20 17:18:22,648 INFO clickup_page list=900701188534 field=created page=7 batch=100 elapsed=1.738s
+2025-10-20 17:18:25,289 INFO clickup_page list=900701188534 field=created page=8 batch=100 elapsed=2.615s
+2025-10-20 17:18:28,023 INFO clickup_page list=900701188534 field=created page=9 batch=100 elapsed=2.712s
+2025-10-20 17:18:29,880 INFO clickup_page list=900701188534 field=created page=10 batch=61 elapsed=1.477s
+2025-10-20 17:18:29,882 INFO clickup_fetch list=900701188534 field=created tasks=1061 in 22.47s
+2025-10-20 17:24:20,681 INFO clickup_page list=900701188534 field=created page=0 batch=100 elapsed=1.931s
+2025-10-20 17:24:22,556 INFO clickup_page list=900701188534 field=created page=1 batch=100 elapsed=1.851s
+2025-10-20 17:24:23,500 INFO clickup_page list=900701188534 field=created page=2 batch=15 elapsed=0.926s
+2025-10-20 17:24:23,500 INFO clickup_fetch list=900701188534 field=created tasks=215 in 4.77s
+Traceback (most recent call last):
+  File "<frozen runpy>", line 189, in _run_module_as_main
+  File "<frozen runpy>", line 148, in _get_module_details
+  File "<frozen runpy>", line 112, in _get_module_details
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\streamlit\__init__.py", line 78, in <module>
+    from streamlit.delta_generator import DeltaGenerator as _DeltaGenerator
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\streamlit\delta_generator.py", line 75, in <module>
+    from streamlit.elements.plotly_chart import PlotlyMixin
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\streamlit\elements\plotly_chart.py", line 59, in <module>
+    configure_streamlit_plotly_theme()
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\streamlit\elements\lib\streamlit_plotly_theme.py", line 102, in configure_streamlit_plotly_theme
+    pio.templates["streamlit"] = go.layout.Template(
+                                 ^^^^^^^^^^^^^^^^^^
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\_plotly_utils\importers.py", line 36, in __getattr__
+    class_module = importlib.import_module(rel_module, parent_name)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\thiag\AppData\Local\Programs\Python\Python312\Lib\importlib\__init__.py", line 90, in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\plotly\graph_objs\layout\_template.py", line 4, in <module>
+    from plotly.basedatatypes import BaseLayoutHierarchyType as _BaseLayoutHierarchyType
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\plotly\basedatatypes.py", line 10, in <module>
+    from _plotly_utils.utils import (
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\_plotly_utils\utils.py", line 9, in <module>
+    from _plotly_utils.basevalidators import (
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\_plotly_utils\basevalidators.py", line 10, in <module>
+    import narwhals.stable.v1 as nw
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\narwhals\__init__.py", line 16, in <module>
+    from narwhals.dataframe import DataFrame, LazyFrame
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\narwhals\dataframe.py", line 25, in <module>
+    from narwhals._typing import Arrow, Pandas, _LazyAllowedImpl, _LazyFrameCollectImpl
+  File "<frozen importlib._bootstrap>", line 1360, in _find_and_load
+  File "<frozen importlib._bootstrap>", line 1331, in _find_and_load_unlocked
+  File "<frozen importlib._bootstrap>", line 935, in _load_unlocked
+  File "<frozen importlib._bootstrap_external>", line 991, in exec_module
+  File "<frozen importlib._bootstrap_external>", line 1124, in get_code
+  File "<frozen importlib._bootstrap_external>", line 753, in _compile_bytecode
+KeyboardInterrupt
+Traceback (most recent call last):
+  File "<frozen runpy>", line 189, in _run_module_as_main
+  File "<frozen runpy>", line 148, in _get_module_details
+  File "<frozen runpy>", line 112, in _get_module_details
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\streamlit\__init__.py", line 78, in <module>
+    from streamlit.delta_generator import DeltaGenerator as _DeltaGenerator
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\streamlit\delta_generator.py", line 75, in <module>
+    from streamlit.elements.plotly_chart import PlotlyMixin
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\streamlit\elements\plotly_chart.py", line 59, in <module>
+    configure_streamlit_plotly_theme()
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\streamlit\elements\lib\streamlit_plotly_theme.py", line 107, in configure_streamlit_plotly_theme
+    line=go.candlestick.decreasing.Line(color=DECREASING)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\plotly\graph_objs\candlestick\decreasing\_line.py", line 101, in __init__
+    self._set_property("color", arg, color)
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\plotly\basedatatypes.py", line 4403, in _set_property
+    _set_property_provided_value(self, name, arg, provided)
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\plotly\basedatatypes.py", line 398, in _set_property_provided_value
+    obj[name] = val
+    ~~~^^^^^^
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\plotly\basedatatypes.py", line 4920, in __setitem__
+    validator = self._get_validator(prop)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\plotly\basedatatypes.py", line 4395, in _get_validator
+    return ValidatorCache.get_validator(self._path_str, prop)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\plotly\validator_cache.py", line 28, in get_validator
+    ValidatorCache._json_cache = json.load(f)
+                                 ^^^^^^^^^^^^
+  File "C:\Users\thiag\AppData\Local\Programs\Python\Python312\Lib\json\__init__.py", line 293, in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+  File "C:\Users\thiag\AppData\Local\Programs\Python\Python312\Lib\encodings\cp1252.py", line 23, in decode
+    return codecs.charmap_decode(input,self.errors,decoding_table)[0]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+KeyboardInterrupt
+Traceback (most recent call last):
+  File "<frozen runpy>", line 189, in _run_module_as_main
+  File "<frozen runpy>", line 148, in _get_module_details
+  File "<frozen runpy>", line 112, in _get_module_details
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\streamlit\__init__.py", line 78, in <module>
+    from streamlit.delta_generator import DeltaGenerator as _DeltaGenerator
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\streamlit\delta_generator.py", line 75, in <module>
+    from streamlit.elements.plotly_chart import PlotlyMixin
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\streamlit\elements\plotly_chart.py", line 59, in <module>
+    configure_streamlit_plotly_theme()
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\streamlit\elements\lib\streamlit_plotly_theme.py", line 102, in configure_streamlit_plotly_theme
+    pio.templates["streamlit"] = go.layout.Template(
+                                 ^^^^^^^^^^^^^^^^^^
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\_plotly_utils\importers.py", line 36, in __getattr__
+    class_module = importlib.import_module(rel_module, parent_name)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\thiag\AppData\Local\Programs\Python\Python312\Lib\importlib\__init__.py", line 90, in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\plotly\graph_objs\layout\_template.py", line 4, in <module>
+    from plotly.basedatatypes import BaseLayoutHierarchyType as _BaseLayoutHierarchyType
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\plotly\basedatatypes.py", line 10, in <module>
+    from _plotly_utils.utils import (
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\_plotly_utils\utils.py", line 9, in <module>
+    from _plotly_utils.basevalidators import (
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\_plotly_utils\basevalidators.py", line 10, in <module>
+    import narwhals.stable.v1 as nw
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\narwhals\__init__.py", line 5, in <module>
+    from narwhals import dependencies, dtypes, exceptions, selectors
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\narwhals\selectors.py", line 7, in <module>
+    from narwhals.expr import Expr
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\narwhals\expr.py", line 22, in <module>
+    from narwhals.translate import to_native
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\narwhals\translate.py", line 9, in <module>
+    from narwhals._namespace import (
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\narwhals\_namespace.py", line 16, in <module>
+    from narwhals._compliant.typing import CompliantNamespaceAny, CompliantNamespaceT_co
+  File "C:\projetos\PythonProject\Paty_indicadores\.venv\Lib\site-packages\narwhals\_compliant\__init__.py", line 27, in <module>
+    from narwhals._compliant.selectors import (
+  File "<frozen importlib._bootstrap>", line 1360, in _find_and_load
+  File "<frozen importlib._bootstrap>", line 1331, in _find_and_load_unlocked
+  File "<frozen importlib._bootstrap>", line 935, in _load_unlocked
+  File "<frozen importlib._bootstrap_external>", line 991, in exec_module
+  File "<frozen importlib._bootstrap_external>", line 1087, in get_code
+  File "<frozen importlib._bootstrap_external>", line 1186, in get_data
+KeyboardInterrupt
