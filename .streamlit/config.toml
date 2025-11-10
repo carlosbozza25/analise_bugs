@@ -4,7 +4,6 @@ primaryColor = "#3B82F6"
 
 [server]
 headless = true
-enableCORS = false
 enableXsrfProtection = true
 
 [browser]

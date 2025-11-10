@@ -3,3 +3,5 @@ pandas>=2.2
 requests>=2.31
 altair>=5.2
 xlsxwriter>=3.2
+tzdata>=2024.1
+filelock>=3.13
